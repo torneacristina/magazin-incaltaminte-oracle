@@ -1,0 +1,50 @@
+name: Oracle CI - Ruleaza scripturile SQL si PL/SQL
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test-scripturi:
+    runs-on: ubuntu-latest
+
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: parola123
+          APP_USER: magazin
+          APP_USER_PASSWORD: magazin123
+        ports:
+          - 1521:1521
+        options: >-
+          --health-cmd healthcheck.sh
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ruleaza scripturile in ordine (01 -> 04)
+        run: |
+          for f in $(ls sql/*.sql | sort); do
+            echo "::group::$f"
+            ( echo "WHENEVER SQLERROR EXIT FAILURE"
+              echo "SET LINESIZE 200 PAGESIZE 100"
+              cat "$f"
+              echo "EXIT" ) \
+              | docker exec -i ${{ job.services.oracle.id }} sqlplus -s magazin/magazin123@FREEPDB1
+            echo "::endgroup::"
+          done
+
+      - name: Verifica ca toate obiectele sunt VALID (fara erori de compilare)
+        run: |
+          n=$(printf "SET HEADING OFF FEEDBACK OFF PAGESIZE 0\nSELECT COUNT(*) FROM user_objects WHERE status <> 'VALID';\nEXIT\n" \
+              | docker exec -i ${{ job.services.oracle.id }} sqlplus -s magazin/magazin123@FREEPDB1 \
+              | tr -d '[:space:]')
+          echo "Obiecte invalide: $n"
+          test "$n" = "0"
